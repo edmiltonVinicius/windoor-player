@@ -30,6 +30,12 @@ WindoorPlayer.render = (function () {
   // antes disso): sem limite, um conteúdo quebrado inundaria os logs a cada troca.
   const mediaFailLogAt = new Map(); // contentId -> timestamp do último log
 
+  // ---------- vídeo vertical e `embed` (documento de Redes sociais §6.2/§6.3) ----------
+  const EMBED_CONNECTIVITY_WINDOW_MS = 60000;    // "requisição ao backend com sucesso nos últimos 60s"
+  const EMBED_CONNECTIVITY_PROBE_TIMEOUT_MS = 3000;
+  const EMBED_LOAD_TIMEOUT_MS = 8000;            // sem `load` do iframe neste prazo = falha
+  let loggedQualityUnavailable = false;          // `video.quality_unavailable`: no máximo uma vez
+
   // ---------- moldura do comunicado: estado ----------
   let announcementFrame = { theme: 'dark', unitName: '' };
   let announcementPositionById = new Map(); // id do comunicado -> posição (1-based) no rodízio ativo
@@ -407,6 +413,10 @@ WindoorPlayer.render = (function () {
         return {
           el: layerEl,
           currentMediaEl: null,
+          /** Segunda camada de vídeo (fundo desfocado) atrás da mídia atual, quando
+           * `verticalBackground === 'blur'` e o item é vertical (seção 6.2). */
+          bgMediaEl: null,
+          blurSyncTimer: null,
           annNameEl: ann.nameEl,
           annCountEl: ann.countEl,
           annBarFillEl: ann.barFillEl,
@@ -476,10 +486,89 @@ WindoorPlayer.render = (function () {
       video.crossOrigin = 'anonymous';
       return video;
     }
+    if (item.type === 'embed') {
+      const iframe = document.createElement('iframe');
+      iframe.allow = 'autoplay';
+      iframe.referrerPolicy = 'no-referrer';
+      // `[assumido]` (documento de Redes sociais §6.3) — se o sandbox quebrar o player
+      // do TikTok no teste de hardware (§7.2), tirar o que atrapalhar e documentar lá.
+      iframe.sandbox = 'allow-scripts allow-same-origin';
+      iframe.setAttribute('frameborder', '0');
+      return iframe;
+    }
     const img = document.createElement('img');
     img.alt = '';
     img.crossOrigin = 'anonymous';
     return img;
+  }
+
+  /** Cria o vídeo de fundo desfocado (mesmo `src` do vídeo em primeiro plano). */
+  function createBlurBackgroundVideo() {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.loop = true; // decorativo — continua rodando mesmo se o vídeo da frente parar
+    video.crossOrigin = 'anonymous';
+    video.className = 'zone-media zone-media-bg';
+    return video;
+  }
+
+  /** Corrige deriva do fundo a cada 1s (seção 6.2); nunca derruba o player se os
+   * elementos já tiverem saído de cena (`currentTime` num vídeo removido não lança,
+   * mas o `setInterval` é limpo no cleanup da camada de qualquer forma). */
+  function startBlurSync(fgVideo, bgVideo) {
+    return setInterval(() => {
+      if (fgVideo.paused || bgVideo.paused) return;
+      const drift = Math.abs(bgVideo.currentTime - fgVideo.currentTime);
+      if (drift > 0.3) bgVideo.currentTime = fgVideo.currentTime;
+    }, 1000);
+  }
+
+  /**
+   * Depois de 3s de reprodução, decide se o fundo desfocado está custando caro demais
+   * (seção 6.2 — "se travar, usa `dark` e registra log"). Só roda uma vez por item.
+   */
+  function scheduleBlurQualityCheck(layer, fgVideo, item, position) {
+    setTimeout(() => {
+      // O item pode ter trocado (ou a camada, saído de cena) antes dos 3s passarem.
+      if (layer.currentMediaEl !== fgVideo || !layer.bgMediaEl) return;
+      if (typeof fgVideo.getVideoPlaybackQuality !== 'function') {
+        if (!loggedQualityUnavailable) {
+          loggedQualityUnavailable = true;
+          WindoorPlayer.logger.warn('video.quality_unavailable', { contentId: item.contentId });
+        }
+        return;
+      }
+      const quality = fgVideo.getVideoPlaybackQuality();
+      const ratio = quality.totalVideoFrames > 0 ? quality.droppedVideoFrames / quality.totalVideoFrames : 0;
+      if (ratio > 0.2) removeBlurBackground(layer, { contentId: item.contentId, zone: position, droppedRatio: ratio });
+    }, 3000);
+  }
+
+  /** Tira a camada de fundo desfocado do item atual (degrada para `dark`). */
+  function removeBlurBackground(layer, logContext) {
+    if (layer.blurSyncTimer) { clearInterval(layer.blurSyncTimer); layer.blurSyncTimer = null; }
+    if (layer.bgMediaEl) { layer.bgMediaEl.remove(); layer.bgMediaEl = null; }
+    if (logContext) WindoorPlayer.logger.warn('video.blur_fallback', logContext);
+  }
+
+  /** Conectividade pra decidir se um item `embed` pode entrar no rodízio agora (§6.3).
+   * Não usa `navigator.onLine` (não é confiável): confia numa chamada recente bem
+   * sucedida à API (ex.: heartbeat) ou, sem isso, tenta uma rápida com timeout curto. */
+  async function isEmbedEligible() {
+    const lastOk = WindoorPlayer.api.getLastSuccessAt();
+    if (lastOk && Date.now() - lastOk < EMBED_CONNECTIVITY_WINDOW_MS) return true;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), EMBED_CONNECTIVITY_PROBE_TIMEOUT_MS) : null;
+    try {
+      await fetch(WindoorPlayer.config.API_URL, { method: 'GET', signal: controller ? controller.signal : undefined });
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**
@@ -488,20 +577,31 @@ WindoorPlayer.render = (function () {
    * em cima de um conteúdo ainda "carregando" (seção do bug: imagem aparece incompleta).
    * Timeout de segurança: nunca trava o rodízio por um load que não dispara.
    */
+  /**
+   * Devolve `true` quando o item está pronto pra entrar no ar, `false` quando a espera
+   * estourou sem sinal de sucesso. Só o `embed` usa o `false` pra, de fato, desistir do
+   * item (seção 6.3, "timeout de carga de 8s" — o `error` do iframe não cobre vídeo
+   * apagado/privado). Imagem e vídeo preservam o comportamento de sempre: nunca travam
+   * o rodízio por um load que não dispara, sempre resolvem como prontos no timeout.
+   */
   function waitMediaReady(mediaEl, item) {
     return new Promise((resolve) => {
       let done = false;
-      const finish = () => { if (done) return; done = true; resolve(); };
-      if (item.type === 'video') {
-        if (mediaEl.readyState >= 2) { finish(); return; }
-        mediaEl.addEventListener('loadeddata', finish, { once: true });
-        mediaEl.addEventListener('error', finish, { once: true });
+      const finish = (ok) => { if (done) return; done = true; resolve(ok !== false); };
+      if (item.type === 'embed') {
+        mediaEl.addEventListener('load', () => finish(true), { once: true });
+        setTimeout(() => finish(false), EMBED_LOAD_TIMEOUT_MS);
+      } else if (item.type === 'video') {
+        if (mediaEl.readyState >= 2) { finish(true); return; }
+        mediaEl.addEventListener('loadeddata', () => finish(true), { once: true });
+        mediaEl.addEventListener('error', () => finish(true), { once: true });
+        setTimeout(() => finish(true), 5000);
       } else {
-        if (mediaEl.complete && mediaEl.naturalWidth > 0) { finish(); return; }
-        mediaEl.addEventListener('load', finish, { once: true });
-        mediaEl.addEventListener('error', finish, { once: true });
+        if (mediaEl.complete && mediaEl.naturalWidth > 0) { finish(true); return; }
+        mediaEl.addEventListener('load', () => finish(true), { once: true });
+        mediaEl.addEventListener('error', () => finish(true), { once: true });
+        setTimeout(() => finish(true), 5000);
       }
-      setTimeout(finish, 5000);
     });
   }
 
@@ -520,12 +620,22 @@ WindoorPlayer.render = (function () {
     const state = zoneStates.get(position);
     if (!state || !item) return;
 
-    let src;
-    try {
-      src = await WindoorPlayer.cache.getCachedMedia(item.url);
-    } catch (error) {
-      logMediaDownloadFailed(item, error, { zone: position });
+    // `embed` não tem arquivo pra baixar e pode ficar inelegível em runtime (sem conexão
+    // agora, mesmo com o item presente no feed) — seção 6.3. Mantém o que já está no ar
+    // pelo resto deste slot, igual ao que já acontece quando o download de mídia falha.
+    if (item.type === 'embed' && !(await isEmbedEligible())) {
+      WindoorPlayer.logger.warn('embed.unavailable', { contentId: item.contentId, zone: position });
       return;
+    }
+
+    let src = null;
+    if (item.type !== 'embed') {
+      try {
+        src = await WindoorPlayer.cache.getCachedMedia(item.url);
+      } catch (error) {
+        logMediaDownloadFailed(item, error, { zone: position });
+        return;
+      }
     }
 
     // A camada que ENTRA é sempre a outra (ou a 0, na primeira exibição desta zona).
@@ -541,13 +651,36 @@ WindoorPlayer.render = (function () {
       enteringLayer.currentMediaEl.remove();
       enteringLayer.currentMediaEl = null;
     }
+    removeBlurBackground(enteringLayer); // defensivo, mesmo motivo do bloco acima
 
     const entering = createMediaElement(item);
-    entering.src = src;
-    entering.className = 'zone-media';
+    entering.src = item.type === 'embed' ? item.embedUrl : src;
+    entering.className = item.type === 'embed' ? 'zone-media zone-media-embed' : 'zone-media';
     enteringLayer.el.appendChild(entering);
 
-    await waitMediaReady(entering, item);
+    const ready = await waitMediaReady(entering, item);
+    if (item.type === 'embed' && !ready) {
+      entering.remove();
+      WindoorPlayer.logger.warn('embed.load_failed', { contentId: item.contentId, zone: position });
+      return;
+    }
+
+    // Vídeo vertical em tela horizontal (seção 6.2). Só depois do `waitMediaReady` as
+    // dimensões (`videoWidth`/`videoHeight`) já estão disponíveis.
+    if (item.type === 'video') {
+      const isVertical = entering.videoWidth > 0 && entering.videoHeight > entering.videoWidth;
+      enteringLayer.el.classList.toggle('is-vertical-video', isVertical);
+      if (isVertical && item.verticalBackground === 'blur') {
+        const bg = createBlurBackgroundVideo();
+        bg.src = entering.src;
+        enteringLayer.el.insertBefore(bg, entering);
+        enteringLayer.bgMediaEl = bg;
+        enteringLayer.blurSyncTimer = startBlurSync(entering, bg);
+        scheduleBlurQualityCheck(enteringLayer, entering, item, position);
+      }
+    } else {
+      enteringLayer.el.classList.remove('is-vertical-video');
+    }
 
     // Girar a notícia aqui (não em `app.js`/`feed.js`) é o que faz cada exibição real
     // deste slot na tela mostrar a próxima aprovada, mesmo que o feed não tenha sido
@@ -574,6 +707,7 @@ WindoorPlayer.render = (function () {
           if (oldSrc && oldSrc.startsWith('blob:')) URL.revokeObjectURL(oldSrc);
         }
         leavingLayer.currentMediaEl = null;
+        removeBlurBackground(leavingLayer);
       }, WindoorPlayer.config.TRANSITION_MS + 50);
     }
 
@@ -633,6 +767,7 @@ WindoorPlayer.render = (function () {
       state.layers.forEach((layer) => {
         layer.el.classList.remove('visible');
         if (layer.currentMediaEl) { layer.currentMediaEl.remove(); layer.currentMediaEl = null; }
+        removeBlurBackground(layer);
       });
       state.currentMediaEl = null;
       state.activeLayerIndex = null;

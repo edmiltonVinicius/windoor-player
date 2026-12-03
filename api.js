@@ -4,6 +4,10 @@ window.WindoorPlayer = window.WindoorPlayer || {};
 // desembrulha o envelope { success, data, errors, meta } e sinaliza 401/403 por
 // eventos de janela (windoor:unauthorized / windoor:inactive).
 WindoorPlayer.api = (function () {
+  // Marca de "a rede está de pé": usada pela checagem de conectividade do item `embed`
+  // (documento de Redes sociais §6.3) em vez de `navigator.onLine`, que não é confiável.
+  let lastSuccessAt = 0;
+
   class ApiError extends Error {
     constructor(status, errors, traceId) {
       super((errors && errors[0] && errors[0].message) || 'Falha na requisição');
@@ -41,6 +45,7 @@ WindoorPlayer.api = (function () {
       }
       throw err;
     }
+    lastSuccessAt = Date.now();
     return json ? json.data : undefined;
   }
 
@@ -49,5 +54,6 @@ WindoorPlayer.api = (function () {
     request,
     get: (path, opts) => request('GET', path, undefined, opts),
     post: (path, body, opts) => request('POST', path, body, opts),
+    getLastSuccessAt: () => lastSuccessAt,
   };
 })();

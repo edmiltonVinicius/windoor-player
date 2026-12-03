@@ -84,6 +84,46 @@ test('duração inválida cai no padrão de 10s', () => {
   assert.deepEqual(result.zones[0].items.map((i) => i.durationSeconds), [10, 10]);
 });
 
+test('verticalBackground: passa "blur" adiante e cai em "dark" por padrão', () => {
+  const result = feed.normalizeFeed(
+    { layout: 'fullscreen', zones: [{ position: 'full', items: [
+      item({ id: 'desfocado', verticalBackground: 'blur' }),
+      item({ id: 'escuro', verticalBackground: 'dark' }),
+      item({ id: 'sem-info' }),
+      item({ id: 'valor-invalido', verticalBackground: 'neon' }),
+    ] }] },
+    NOW,
+  );
+  assert.deepEqual(
+    result.zones[0].items.map((i) => [i.id, i.verticalBackground]),
+    [['desfocado', 'blur'], ['escuro', 'dark'], ['sem-info', 'dark'], ['valor-invalido', 'dark']],
+  );
+});
+
+test('embed: aceito com embedUrl (sem url), descartado sem embedUrl', () => {
+  const result = feed.normalizeFeed(
+    { layout: 'fullscreen', zones: [{ position: 'full', items: [
+      item({ id: 'tiktok', type: 'embed', url: undefined, embedUrl: 'https://tiktok.com/embed/1' }),
+      item({ id: 'sem-embed-url', type: 'embed', url: undefined, embedUrl: '' }),
+    ] }] },
+    NOW,
+  );
+  assert.deepEqual(result.zones[0].items.map((i) => i.id), ['tiktok']);
+  assert.equal(result.zones[0].items[0].url, null);
+  assert.equal(result.zones[0].items[0].embedUrl, 'https://tiktok.com/embed/1');
+});
+
+test('mediaUrls não inclui item `embed` (não tem arquivo, não entra no pré-download)', () => {
+  const result = feed.normalizeFeed(
+    { layout: 'fullscreen', zones: [{ position: 'full', items: [
+      item({ id: 'video', type: 'video', url: 'https://cdn/a.mp4' }),
+      item({ id: 'tiktok', type: 'embed', url: undefined, embedUrl: 'https://tiktok.com/embed/1' }),
+    ] }] },
+    NOW,
+  );
+  assert.deepEqual(feed.mediaUrls(result), ['https://cdn/a.mp4']);
+});
+
 test('barra de informações: itens de texto, rodízio saneado', () => {
   const bar = feed.normalizeInfoBar({
     enabled: true,

@@ -5,7 +5,9 @@
 // UMD: module.exports (Node/testes) ou window.WindoorPlayer.feed.
 (function (root) {
   const LAYOUTS = { fullscreen: ['full'], split_top_bottom: ['top', 'bottom'] };
-  const TYPES = ['image', 'video'];
+  // `embed` (TikTok, atrás de flag — o backend só manda o item se a flag global estiver
+  // ligada) não tem `url`, só `embedUrl`: não baixa arquivo, não entra no pré-download.
+  const TYPES = ['image', 'video', 'embed'];
   const QUOTE_SYMBOLS = ['USD', 'EUR', 'GBP', 'ARS'];
   const INFO_BAR_MAX_ITEMS = 10;
   const INFO_BAR_MAX_QUOTE_SYMBOLS = 2;
@@ -29,7 +31,8 @@
 
   /** Vencido = tem validade e ela já passou. Sem validade, vale para sempre. */
   function isPlayable(item, now) {
-    if (!item || !item.url || !TYPES.includes(item.type)) return false;
+    if (!item || !TYPES.includes(item.type)) return false;
+    if (item.type === 'embed' ? !item.embedUrl : !item.url) return false;
     if (!item.validUntil) return true;
     const limit = Date.parse(item.validUntil);
     return Number.isNaN(limit) ? true : limit > (now || new Date()).getTime();
@@ -37,15 +40,20 @@
 
   function normalizeItem(item) {
     const seconds = Number(item.durationSeconds);
+    const isEmbed = item.type === 'embed';
     return {
       id: String(item.id),
       contentId: String(item.contentId || item.id),
       name: String(item.name || ''),
       type: item.type,
-      url: String(item.url),
+      url: isEmbed ? null : String(item.url),
+      embedUrl: isEmbed ? String(item.embedUrl) : null,
       // Duração inválida não pode travar a zona num item só: cai no padrão.
       durationSeconds: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : 10,
       validUntil: item.validUntil || null,
+      // Vídeo/imagem vertical em tela horizontal (documento de Redes sociais §6.2);
+      // `dark` é o padrão do backend (migração `ContentsSource`) para quem nunca mandou.
+      verticalBackground: item.verticalBackground === 'blur' ? 'blur' : 'dark',
       // Preservado para o feed salvo em cache (já intercalado) poder ser re-normalizado
       // sem duplicar comunicados — ver `interleaveAnnouncements`.
       isAnnouncement: Boolean(item.isAnnouncement),
@@ -447,7 +455,9 @@
    */
   function mediaUrls(feed) {
     const zones = (feed && feed.zones) || [];
-    const fromZones = zones.flatMap((zone) => (zone.items || []).map((i) => i.url));
+    // `embed` não tem arquivo (só `embedUrl`, consumido direto pelo iframe) — não entra
+    // no pré-download do Cache Storage.
+    const fromZones = zones.flatMap((zone) => (zone.items || []).filter((i) => i.type !== 'embed').map((i) => i.url));
     const barItems = (feed && feed.infoBar && feed.infoBar.items) || [];
     const fromBar = barItems.filter((i) => i.type === 'image').map((i) => i.url);
     return [...fromZones, ...fromBar];

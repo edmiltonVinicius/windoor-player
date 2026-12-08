@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="windoor-api-url" content="">
   <link rel="icon" type="image/x-icon" href="./favicon.ico">
   <title>Windoor Player</title>
   <style>
@@ -90,6 +89,19 @@
       position: absolute; top: 0; left: 0;
       width: 100%; height: 100%;
       object-fit: contain;
+    }
+
+    /*
+     * Mídia que seria ampliada além de `MEDIA_UPSCALE_LIMIT` (ver `applyUpscaleLimit`
+     * em `render.js`): em vez de ocupar a zona inteira, a camada recebe `width`/`height`
+     * em px calculados pelo JS e fica centralizada sobre o fundo escuro. O `inset: 0` +
+     * `margin: auto` substitui o `top: 0; left: 0` de cima, que grudaria a mídia no
+     * canto. Não vale para `.zone-media-bg` (o fundo desfocado DEVE cobrir a zona) nem
+     * dentro de comunicado/notícia, que posicionam a mídia com offsets próprios.
+     */
+    .zone-media.is-upscale-capped {
+      inset: 0;
+      margin: auto;
     }
 
     // VIDEO VERTICAL: `object-fit: cover` e `object-position: center` REMOVIDO TEMPORARIAMENTE
@@ -408,7 +420,11 @@
       padding: 4vh 4vw;
     }
     .brand-bar { width: 120px; height: 5px; background: var(--brand); border-radius: 3px; margin: 16px 0 20px; }
-    .system-screen .logo { border-radius: 12px; }
+    /* Marca por extenso (`logo-compact.svg`, ~5:1) nas três telas de sistema: a altura
+       manda e a largura acompanha, senão o `width`/`height` do `<img>` achata a marca.
+       O ícone quadrado (`logo.png`) ficou só na tela de pareamento, onde ele aparece ao
+       lado do texto "Windoor" em vez de substituí-lo. */
+    .system-screen .logo-wordmark { width: auto; height: 64px; }
     .system-screen h1 { font-size: 32px; font-weight: 700; margin: 0 0 8px; }
     .system-screen p { font-size: 16px; color: var(--text-2); max-width: 560px; line-height: 1.45; margin: 0; margin-top: 5px; }
 
@@ -512,8 +528,10 @@
     }
     .pb-top { display: flex; align-items: center; justify-content: space-between; }
     .pb-logo-row { display: flex; align-items: center; }
-    .pb-logo { border-radius: 1.4rem; flex-shrink: 0; }
-    .pb-wordmark { font-weight: 700; color: #FFFFFF; line-height: 1; }
+    /* Marca por extenso (`logo-compact.svg`): substitui o ícone quadrado + o `<span>` com
+       a palavra "Windoor" que ficava ao lado — o SVG já traz os dois. A altura manda e a
+       largura acompanha (~5:1); medida por orientação, junto do resto da faixa. */
+    .pb-logo-mark { width: auto; flex-shrink: 0; }
     .pb-mid { display: flex; flex-direction: column; }
     .pb-grad { background: var(--p-grad); border-radius: 100px; flex-shrink: 0; }
     .pb-title { font-weight: 700; color: #FFFFFF; margin: 0; }
@@ -753,9 +771,7 @@
         padding: 8.8rem 9.6rem;
         justify-content: space-between;
       }
-      .pb-logo { width: 7.2rem; height: 7.2rem; border-radius: 1.4rem; }
-      .pb-logo-row { gap: 1.8rem; }
-      .pb-wordmark { font-size: 3rem; }
+      .pb-logo-mark { height: 7.2rem; }
       .pb-mid { gap: 0; }
       .pb-grad { width: 14rem; height: 0.6rem; margin-bottom: 3.2rem; }
       .pb-title { font-size: 5.6rem; line-height: 6.4rem; }
@@ -827,7 +843,7 @@
       .ps-code { gap: 0.8rem; }
       .ps-code .p-dbox { width: 6.4rem; height: 8rem; border-radius: 1rem; font-size: 3.6rem; }
       .ps-code .p-dsep { width: 2rem; height: 0.5rem; border-radius: 0.3rem; margin: 0 0.4rem; }
-      .ps-loading { font-size: 2rem; gap: 1rem; }
+      .ps-loading { font-size: 2rem !important; gap: 1rem; margin-top: 10px !important; }
       .ps-spinner { width: 2.2rem; height: 2.2rem; }
     }
 
@@ -843,9 +859,7 @@
         padding-bottom: 40px;
       }
       .pb-top { margin-bottom: 0; }
-      .pb-logo { width: 7.2rem; height: 7.2rem; border-radius: 1.4rem; }
-      .pb-logo-row { gap: 1.8rem; }
-      .pb-wordmark { font-size: 3rem; }
+      .pb-logo-mark { height: 7.2rem; }
       .pb-mid { margin-top: 0; }
       .pb-grad { width: 14rem; height: 0.6rem; margin-top: 5.6rem; margin-bottom: 2.8rem; }
       .pb-title { font-size: 6rem !important; line-height: 6.8rem; margin-top: 40px !important; margin-bottom: 4px !important; }
@@ -964,23 +978,23 @@
 
   <!-- view: sem conteúdo (nem API nem cache) -->
   <div id="fallback" class="system-screen">
-    <img class="logo" src="assets/logo.png" width="96" height="96" alt="Windoor">
+    <img class="logo-wordmark" src="assets/logo-compact.svg" height="64" alt="Windoor">
     <div class="brand-bar"></div>
     <h1>Estamos atualizando o conteúdo</h1>
     <p>Não foi possível carregar o conteúdo no momento. O player vai continuar tentando se reconectar automaticamente.</p>
   </div>
 
-  <!-- view: sem API_URL configurada -->
+  <!-- view: `API_URL` vazia ou malformada na constante de `config.js` (erro de deploy) -->
   <div id="setup-error" class="system-screen">
-    <img class="logo" src="assets/logo.png" width="96" height="96" alt="Windoor">
+    <img class="logo-wordmark" src="assets/logo-compact.svg" height="64" alt="Windoor">
     <div class="brand-bar"></div>
     <h1>Player não configurado</h1>
-    <p>Defina o endereço da API. Abra este player com ?api=https://sua-api/v1 (isso é salvo no dispositivo).</p>
+    <p>O endereço da API está inválido nesta versão do player. Fale com o suporte técnico.</p>
   </div>
 
   <!-- view: player desativado no painel -->
   <div id="inactive" class="system-screen">
-    <img class="logo" src="assets/logo.png" width="96" height="96" alt="Windoor">
+    <img class="logo-wordmark" src="assets/logo-compact.svg" height="64" alt="Windoor">
     <div class="brand-bar"></div>
     <h1>Player desativado</h1>
     <p>Este player foi desativado no painel Windoor. Ele volta a funcionar sozinho quando for reativado.</p>
@@ -993,8 +1007,7 @@
     <aside class="pb">
       <div class="pb-top">
         <div class="pb-logo-row">
-          <img src="assets/logo.png" class="pb-logo" alt="" aria-hidden="true">
-          <span class="pb-wordmark">Windoor</span>
+          <img src="assets/logo-compact.svg" class="pb-logo-mark" alt="Windoor">
         </div>
         <!-- Chip de conexão: visível só no portrait (fica na faixa escura) -->
         <div id="pairing-chip-pt" class="p-chip p-chip--pt" aria-live="polite" aria-atomic="true">
@@ -1024,8 +1037,7 @@
       </div>
 
       <div class="pb-footer">
-        <span id="pairing-version">Windoor</span>
-        <span id="pairing-device"> — Todos os direitos reservados</span>
+        <span id="pairing-device">Todos os direitos reservados</span>
       </div>
     </aside>
 

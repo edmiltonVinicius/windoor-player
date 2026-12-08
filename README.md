@@ -26,9 +26,10 @@ recebido, e simula a URL pré-assinada de upload apontando para si mesmo — o c
 completo da captura (upload-url → PUT → metadados) roda sem R2/MinIO.
 Para usar outra porta: `PORT=5000 npm run mock`.
 
-Para apontar para o backend real em vez do mock, pule este passo e troque a URL
-do `?api=` no passo 3 (ex.: `?api=http://localhost:3000/v1`); a origem do player
-precisa estar liberada em `PLAYER_ORIGINS` no backend.
+Para apontar para o mock (ou para um backend local) em vez da API fixa, troque a
+constante `WINDOOR_API_URL` no topo do `config.js` — ex.:
+`http://localhost:4000/v1`. A origem do player precisa estar liberada em
+`PLAYER_ORIGINS` no backend.
 
 ### 2. Sirva os arquivos estáticos (terminal 2)
 
@@ -44,7 +45,7 @@ python3 -m http.server 3000
 ### 3. Abra e pareie
 
 ```
-http://localhost:3000/?api=http://localhost:4000/v1
+http://localhost:3000/
 ```
 
 Na tela de pareamento, digite **123456** (teclado físico, numérico na tela ou
@@ -56,16 +57,17 @@ controle remoto). O mock aceita:
 | `000000` | `410 PAIRING_CODE_EXPIRED` → "Código expirado" |
 | qualquer outro | `404 PAIRING_CODE_INVALID` → "Código inválido" |
 
-O `?api=` só é necessário na **primeira** abertura: ele fica persistido em
-`localStorage` (`windoor.apiUrl`), junto do token (`windoor.deviceToken`).
+A URL da API é fixa no `config.js` (`WINDOOR_API_URL`) e não se configura pela
+URL nem pelo dispositivo. Só o token (`windoor.deviceToken`) e a identidade
+(`windoor.player`) ficam em `localStorage`.
 
 ### 4. Parâmetros úteis durante o desenvolvimento
 
 | URL | Efeito |
 | --- | --- |
-| `?api=<url>` | define e persiste a URL da API (inclui o `/v1`) |
 | `?unpair=1` | apaga token e identidade, volta ao pareamento |
 | `?layout=split` | o mock devolve o feed de duas zonas (`split_top_bottom`) |
+| `?feed=social` | o mock devolve conteúdo no formato de rede social: imagem pequena (teto de ampliação) e vídeo vertical com `verticalBackground: blur` |
 | `player-teste.html` | os 5 estados visuais sem API, para validar em hardware |
 
 Depois de mudar um arquivo `.js`, recarregue com **Ctrl+Shift+R**: o
@@ -85,7 +87,7 @@ porque tenta executar `mock-server.js` como suíte.
 ```bash
 chromium --kiosk --noerrdialogs --disable-infobars \
   --autoplay-policy=no-user-gesture-required \
-  "http://localhost:3000/?api=http://localhost:4000/v1"
+  "http://localhost:3000/"
 ```
 
 Supervisão, boot e reinício ficam fora do player web — veja `deploy/README.md`.
@@ -107,7 +109,7 @@ orquestrador e entra por último.
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `config.js` | resolve `API_URL`/`SOCKET_URL` (`?api=` → `localStorage` → `<meta>`), constantes e acesso ao token/identidade. Nunca redireciona |
+| `config.js` | `API_URL` fixa (`WINDOOR_API_URL`) e `SOCKET_URL` derivada da origem, constantes e acesso ao token/identidade. Nunca redireciona |
 | `api.js` | único ponto de rede: `Authorization`, `EXTRA_HEADERS`, desembrulha o envelope, lança `ApiError`, dispara `windoor:unauthorized` / `windoor:inactive` |
 | `schedule.js` | período e dayparting (funções puras, UMD, testadas em Node) |
 | `pairing.js` | tela e fluxo de pareamento (visor, teclado físico e na tela, erros, trava de 60 s) |

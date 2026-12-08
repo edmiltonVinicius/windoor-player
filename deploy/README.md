@@ -17,16 +17,19 @@ Não existe mais `?totem=`: a identidade vem do pareamento.
 
 ## Endereço da API
 
-Ordem de resolução: `?api=` na URL (persistido no dispositivo) → `localStorage`
-→ `<meta name="windoor-api-url">` do `index.html` publicado. Sem nenhum deles, o
-player mostra a tela **"Player não configurado"** e não faz nada (nunca redireciona).
+**Fixa no código**, na constante `WINDOOR_API_URL` no topo do `config.js`. Não se
+configura pela URL nem pelo dispositivo: o que está publicado é o que vale, e um
+totem aberto antes não carrega mais um endereço antigo por cima.
 
-```
-https://player.windoor.com/?api=https://api.windoor.com/v1
+```js
+// totem-player/config.js
+const WINDOOR_API_URL = 'https://windoor-backend-dev.onrender.com/v1';
 ```
 
-O `?api=` só precisa estar na **primeira** abertura. `API_URL` inclui o prefixo de
-versão (`/v1`); o socket.io conecta na origem (`https://api.windoor.com`).
+Trocar de API é **mudar essa linha e republicar**. `API_URL` inclui o prefixo de
+versão (`/v1`); o socket.io conecta na origem (`https://windoor-backend-dev.onrender.com`).
+Constante vazia ou malformada derruba o player na tela **"Player não configurado"**,
+sem nunca redirecionar.
 
 Como o player roda em um domínio diferente da API, o backend precisa liberar essa
 origem em `PLAYER_ORIGINS` (CORS e socket).
@@ -46,7 +49,7 @@ origem em `PLAYER_ORIGINS` (CORS e socket).
 
 1. Crie um atalho apontando para:
    ```
-   "C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk --noerrdialogs --disable-infobars "https://player.windoor.com/?api=https://api.windoor.com/v1"
+   "C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk --noerrdialogs --disable-infobars "https://player.windoor.com/"
    ```
 2. Coloque o atalho em `shell:startup` para abrir sozinho ao ligar.
 3. Desative atualizações automáticas e notificações do sistema, para não
@@ -61,7 +64,7 @@ Este é o alvo de produção, e o único em que a **captura de tela real** funci
 1. Instale o **Fully Kiosk Browser** e ative a licença **PLUS** (paga, por dispositivo).
    Sem PLUS não existe `getScreenshotPngBase64()`: o histórico passa a mostrar só
    capturas *Recompostas*.
-2. *Start URL* = `https://player.windoor.com/?api=https://api.windoor.com/v1`.
+2. *Start URL* = `https://player.windoor.com/`.
 3. *Advanced Web Settings → Enable JavaScript Interface* = **ON**.
    É o que injeta `window.fully` na página; sem isso não há print nem `restartApp`.
 4. *Advanced Web Settings → URL Whitelist* = **só o domínio do player**.
@@ -95,7 +98,7 @@ precisa ser testado.
 | Situação | O que fazer |
 | --- | --- |
 | Reparear o dispositivo (trocou de player no painel, token revogado) | abrir com `?unpair=1` — apaga o token e volta à tela de pareamento |
-| Trocar a API | abrir com `?api=https://outra-api/v1` (fica salvo) |
+| Trocar a API | mudar `WINDOOR_API_URL` no `config.js` e republicar o player |
 | Limpar cache (imagens/conteúdos/identidade) | `chrome://settings/siteData` → remover os dados do domínio do player |
 | Player aparece "Player desativado" | reative-o no painel; o player tenta sozinho a cada 60 s |
 | Player voltou à tela de pareamento sozinho | o token foi revogado (player excluído/desativado ou cliente desativado): gere um novo código |

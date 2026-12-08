@@ -1,7 +1,10 @@
+// v5: entrou `logo-compact.svg`, que o `index.html` já usava na barra de informações e
+// agora usa também na tela de configuração — faltando no shell, a marca sumia justamente
+// nas telas que aparecem offline.
 // v4: `proof-of-play.js` saiu (virou `playlog.js`), entraram `capture.js` e `kiosk.js`.
 // O nome muda junto com a lista: o `activate` apaga o shell antigo, senão um
 // `index.html` em cache continuaria pedindo um arquivo que não existe mais.
-const CACHE_NAME = 'windoor-shell-v4';
+const CACHE_NAME = 'windoor-shell-v5';
 // Nome deve bater com `MEDIA_CACHE` em cache.js — é a mesma Cache Storage, só que
 // `cache.js` grava direto, sem passar pelo `fetch` deste worker (mídia é cross-origin).
 const MEDIA_CACHE = 'windoor-media-v1';
@@ -26,6 +29,7 @@ const SHELL_FILES = [
   './app.js',
   './vendor/socket.io.min.js',
   './assets/logo.png',
+  './assets/logo-compact.svg',
   './assets/fonts/pjs-latin.woff2',
   './assets/fonts/pjs-latin-ext.woff2',
   './assets/fonts/pjs-vietnamese.woff2',

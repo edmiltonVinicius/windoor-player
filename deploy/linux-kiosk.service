@@ -5,9 +5,8 @@ Wants=network-online.target
 
 [Service]
 Environment=DISPLAY=:0
-# O ?api= só é necessário na PRIMEIRA abertura (fica salvo no localStorage).
-# Alternativa: publicar o index.html com <meta name="windoor-api-url">.
-ExecStart=/usr/bin/chromium --kiosk --noerrdialogs --disable-infobars --disable-session-crashed-bubble "https://player.windoor.com/?api=https://api.windoor.com/v1"
+# Só a URL do player: o endereço da API é fixo na constante WINDOOR_API_URL do config.js.
+ExecStart=/usr/bin/chromium --kiosk --noerrdialogs --disable-infobars --disable-session-crashed-bubble "https://player.windoor.com/"
 Restart=always
 RestartSec=3
 

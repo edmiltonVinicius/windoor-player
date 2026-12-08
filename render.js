@@ -35,6 +35,9 @@ WindoorPlayer.render = (function () {
   const EMBED_CONNECTIVITY_PROBE_TIMEOUT_MS = 3000;
   const EMBED_LOAD_TIMEOUT_MS = 8000;            // sem `load` do iframe neste prazo = falha
   let loggedQualityUnavailable = false;          // `video.quality_unavailable`: no máximo uma vez
+  // `media.upscale_capped`: uma vez por conteúdo por sessão. O logger corta em 20
+  // logs/min e um conteúdo pequeno volta no rodízio toda volta da playlist.
+  const loggedUpscaleCap = new Set();            // contentId
 
   // ---------- moldura do comunicado: estado ----------
   let announcementFrame = { theme: 'dark', unitName: '' };
@@ -514,6 +517,56 @@ WindoorPlayer.render = (function () {
     return video;
   }
 
+  /**
+   * Limita o quanto a mídia é ampliada para caber na zona. `object-fit: contain` sozinho
+   * estica tudo até a tela cheia, e conteúdo de rede social chega pequeno e muito
+   * comprimido — ampliar 2x uma imagem a 0,08 bytes por pixel amplia junto os blocos da
+   * compressão. Acima de `MEDIA_UPSCALE_LIMIT` a mídia passa a ser exibida no tamanho do
+   * teto, centralizada sobre o fundo escuro, que é visivelmente mais nítido.
+   *
+   * A conta é em PIXELS FÍSICOS do painel (`devicePixelRatio`): num 4K rodando com DPR 2,
+   * "100% da zona" já são 2 pixels de tela por pixel de CSS, e é esse o fator que o olho
+   * vê. Mídia que couber dentro do teto não é tocada — segue com o `contain` de sempre.
+   *
+   * Fica de fora: mídia sem dimensões conhecidas (nada a calcular), comunicado e notícia
+   * (o CSS posiciona a mídia com offsets próprios ali, e `width`/`height` inline
+   * brigariam com eles), e `embed` (iframe não tem tamanho intrínseco).
+   */
+  function applyUpscaleLimit(layer, mediaEl, item, position) {
+    if (item.type === 'embed' || item.isAnnouncement || item.isFallback || item.news) return;
+
+    const naturalWidth = mediaEl.naturalWidth || mediaEl.videoWidth || 0;
+    const naturalHeight = mediaEl.naturalHeight || mediaEl.videoHeight || 0;
+    if (!naturalWidth || !naturalHeight) return;
+
+    const zoneWidth = layer.el.clientWidth;
+    const zoneHeight = layer.el.clientHeight;
+    if (!zoneWidth || !zoneHeight) return;
+
+    const limit = WindoorPlayer.config.MEDIA_UPSCALE_LIMIT;
+    const ratio = window.devicePixelRatio || 1;
+    // O fator que o `contain` aplicaria, em pixels físicos.
+    const containScale = Math.min(zoneWidth / naturalWidth, zoneHeight / naturalHeight) * ratio;
+    if (containScale <= limit) return;
+
+    mediaEl.classList.add('is-upscale-capped');
+    mediaEl.style.width = `${(naturalWidth * limit) / ratio}px`;
+    mediaEl.style.height = `${(naturalHeight * limit) / ratio}px`;
+
+    if (!loggedUpscaleCap.has(item.contentId)) {
+      loggedUpscaleCap.add(item.contentId);
+      WindoorPlayer.logger.info('media.upscale_capped', {
+        contentId: item.contentId,
+        zone: position,
+        natural: `${naturalWidth}x${naturalHeight}`,
+        zone_px: `${zoneWidth}x${zoneHeight}`,
+        devicePixelRatio: ratio,
+        wouldBe: Number(containScale.toFixed(2)),
+        cappedAt: limit,
+      });
+    }
+  }
+
   /** Corrige deriva do fundo a cada 1s (seção 6.2); nunca derruba o player se os
    * elementos já tiverem saído de cena (`currentTime` num vídeo removido não lança,
    * mas o `setInterval` é limpo no cleanup da camada de qualquer forma). */
@@ -542,7 +595,13 @@ WindoorPlayer.render = (function () {
       }
       const quality = fgVideo.getVideoPlaybackQuality();
       const ratio = quality.totalVideoFrames > 0 ? quality.droppedVideoFrames / quality.totalVideoFrames : 0;
-      if (ratio > 0.2) removeBlurBackground(layer, { contentId: item.contentId, zone: position, droppedRatio: ratio });
+      if (ratio <= WindoorPlayer.config.BLUR_DROPPED_FRAMES_LIMIT) return;
+
+      // Reprovação definitiva: quem não deu conta agora não vai dar conta no próximo
+      // item (é limitação do aparelho). Sem isso, cada item vertical remontava o fundo
+      // e repetia o mesmo engasgo de 3s antes de desistir outra vez.
+      WindoorPlayer.config.disableBlur();
+      removeBlurBackground(layer, { contentId: item.contentId, zone: position, droppedRatio: ratio, permanent: true });
     }, 3000);
   }
 
@@ -670,7 +729,7 @@ WindoorPlayer.render = (function () {
     if (item.type === 'video') {
       const isVertical = entering.videoWidth > 0 && entering.videoHeight > entering.videoWidth;
       enteringLayer.el.classList.toggle('is-vertical-video', isVertical);
-      if (isVertical && item.verticalBackground === 'blur') {
+      if (isVertical && item.verticalBackground === 'blur' && !WindoorPlayer.config.isBlurDisabled()) {
         const bg = createBlurBackgroundVideo();
         bg.src = entering.src;
         enteringLayer.el.insertBefore(bg, entering);
@@ -681,6 +740,11 @@ WindoorPlayer.render = (function () {
     } else {
       enteringLayer.el.classList.remove('is-vertical-video');
     }
+
+    // Depois do `waitMediaReady` pelo mesmo motivo do bloco acima: só aqui
+    // `naturalWidth`/`videoWidth` existem. Antes do fade começar, pra a mídia nunca
+    // entrar em cena num tamanho e pular para outro.
+    applyUpscaleLimit(enteringLayer, entering, item, position);
 
     // Girar a notícia aqui (não em `app.js`/`feed.js`) é o que faz cada exibição real
     // deste slot na tela mostrar a próxima aprovada, mesmo que o feed não tenha sido
@@ -1251,6 +1315,11 @@ WindoorPlayer.render = (function () {
         index: state.displayed ? state.index : null,
         mediaEl: state.currentMediaEl,
         rect: state.el ? relative(state.el.getBoundingClientRect()) : null,
+        // Retângulo da MÍDIA, que não é sempre o da zona: o teto de ampliação
+        // (`applyUpscaleLimit`) encolhe a mídia pro meio da zona, e comunicado/notícia
+        // a posicionam com offsets próprios. Sem isto a recomposição desenharia a mídia
+        // em tela cheia e a evidência não bateria com o que o totem mostrou.
+        mediaRect: state.currentMediaEl ? relative(state.currentMediaEl.getBoundingClientRect()) : null,
       });
     });
 

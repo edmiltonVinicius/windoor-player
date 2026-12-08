@@ -29,8 +29,11 @@ foi escolhido o caminho mais simples, sem mudar contrato de API.
    sempre caem no fallback.
 10. **Token não é espelhado em IndexedDB** (pendência aberta na spec): fica só em
     `localStorage`, e a recuperação é reparear com um código novo.
-11. **`?unpair=1` não limpa `windoor.apiUrl`**, só a identidade — o técnico não
-    precisa redigitar a URL da API.
+11. **URL da API é fixa no código** (`WINDOOR_API_URL`, `config.js`), não mais
+    resolvida de `?api=`/`localStorage`/`<meta>`. Três fontes para o mesmo valor
+    deixavam um totem já aberto apontando para a API antiga mesmo depois de
+    republicar o `index.html`, sem nada na tela indicar isso. `?unpair=1` segue
+    limpando só a identidade.
 12. **Diretório do repositório** continua `totem-player/`; só o conteúdo foi
     renomeado para Windoor (renomear a pasta está fora do escopo pedido).
 

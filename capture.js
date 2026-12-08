@@ -715,7 +715,9 @@
         ctx.fillRect(zone.rect.x, zone.rect.y, zone.rect.width, zone.rect.height);
         const natural = naturalSize(zone.mediaEl);
         if (!zone.mediaEl || !natural) return;
-        const target = containRect(natural, zone.rect);
+        // `mediaRect` quando o `render.js` mandou (mídia com teto de ampliação, ou dentro
+        // da moldura de comunicado/notícia); senão a zona inteira, como sempre foi.
+        const target = containRect(natural, zone.mediaRect || zone.rect);
         ctx.drawImage(zone.mediaEl, target.x, target.y, target.width, target.height);
       });
 

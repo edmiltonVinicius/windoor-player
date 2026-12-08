@@ -330,9 +330,13 @@
   // ---- tela de sucesso ----
   function showSuccess(code, playerName, unitName) {
     const pf = document.querySelector('#pairing .pf');
+    const topo = document.querySelector('aside.pb');
     const success = el('pairing-success');
-    if (pf) pf.style.display = 'none';
+
     if (!success) return;
+
+    if (pf) pf.style.display = 'none';
+    if (topo) topo.style.display = 'none';
 
     const names = el('ps-names');
     if (names) {
@@ -497,7 +501,7 @@
         : '';
       const deviceEl = el('pairing-device');
       const devicePtEl = el('pairing-device-pt');
-      if (deviceEl) deviceEl.textContent = deviceLabel || '—';
+      if (deviceEl) deviceEl.textContent = deviceLabel || '';
       if (devicePtEl) devicePtEl.textContent = deviceLabel;
 
       WindoorPlayer.render.showView('pairing');

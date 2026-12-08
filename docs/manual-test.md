@@ -7,8 +7,8 @@ e o player servido por HTTP (`npx serve .` ou qualquer servidor estático —
 
 | # | Cenário | Como reproduzir | Esperado |
 | --- | --- | --- | --- |
-| 1 | Sem API configurada | abrir sem `?api=` e com `localStorage` limpo | tela "Player não configurado"; nenhuma requisição de rede |
-| 2 | Pareamento feliz | `?api=http://localhost:4000/v1`, digitar `123456` | "Pareado! …" em verde por 1,5 s e o conteúdo começa a rodar |
+| 1 | API inválida na build | deixar `WINDOOR_API_URL` vazia no `config.js` | tela "Player não configurado"; nenhuma requisição de rede |
+| 2 | Pareamento feliz | `WINDOOR_API_URL = 'http://localhost:4000/v1'`, digitar `123456` | "Pareado! …" em verde por 1,5 s e o conteúdo começa a rodar |
 | 3 | Código inválido | digitar `111111` | "Código inválido. Confira os números."; o código digitado não é apagado |
 | 4 | Código expirado | digitar `000000` | "Código expirado. Gere um novo no painel." |
 | 5 | 429 | backend real, 6 tentativas em 1 min | "Muitas tentativas. Aguarde um minuto." + contagem "Aguarde 0:xx" e teclado travado 60 s |

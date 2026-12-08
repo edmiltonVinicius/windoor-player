@@ -2,7 +2,7 @@
 // seção 3 da spec, pra desenvolver o player sem o backend.
 //
 //   node test/mock-server.js
-//   # e abra o player com ?api=http://localhost:4000/v1
+//   # e aponte WINDOOR_API_URL (config.js) para http://localhost:4000/v1
 //
 // Pareamento: 123456 → sucesso; 000000 → 410 expirado; resto → 404 inválido.
 const http = require('node:http');
@@ -12,7 +12,7 @@ const DEVICE_TOKEN = 'dev-token';
 
 // Feed no formato novo: layout, zonas com suas sequências e a barra da unidade.
 // `?layout=split` devolve duas zonas, para exercitar o layout dividido.
-const item = (n, seconds, type) => ({
+const item = (n, seconds, type, extra) => ({
   id: `item-${n}`,
   contentId: `content-${n}`,
   name: `Conteúdo ${n}`,
@@ -20,6 +20,8 @@ const item = (n, seconds, type) => ({
   url: `https://picsum.photos/id/10${n}/1920/1080`,
   durationSeconds: seconds,
   validUntil: null,
+  verticalBackground: 'dark',
+  ...extra,
 });
 
 const FEED_FULLSCREEN = {
@@ -50,6 +52,31 @@ const FEED_SPLIT = {
   zones: [
     { position: 'top', playlist: { id: 'pl-1', name: 'Avisos' }, items: [item(15, 8), item(25, 6)] },
     { position: 'bottom', playlist: { id: 'pl-2', name: 'Campanhas' }, items: [item(39, 5), item(48, 5)] },
+  ],
+};
+
+/*
+ * `?feed=social`: conteúdo no formato que chega de rede social, pra conferir à mão as duas
+ * defesas de qualidade. `item(13)` é uma imagem de 540x1170 (a medida real que apareceu no
+ * banco) — pequena demais pra tela cheia, então deve entrar com o teto de ampliação e logar
+ * `media.upscale_capped`. O vídeo vertical vem com `verticalBackground: 'blur'`, o único
+ * jeito de exercitar o fundo desfocado e a sua reprovação por frames perdidos.
+ */
+const FEED_SOCIAL = {
+  ...FEED_FULLSCREEN,
+  zones: [
+    {
+      position: 'full',
+      playlist: { id: 'pl-social', name: 'Instagram' },
+      items: [
+        { ...item(13, 10), url: 'https://picsum.photos/id/1013/540/1170' },
+        item(25, 10),
+        {
+          ...item(39, 15, 'video', { verticalBackground: 'blur' }),
+          url: 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
+        },
+      ],
+    },
   ],
 };
 
@@ -102,6 +129,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (route === 'GET /v1/player/contents') {
+    if (/feed=social/.test(req.url || '')) return ok(res, FEED_SOCIAL);
     const split = /layout=split/.test(req.url || '');
     return ok(res, split ? FEED_SPLIT : FEED_FULLSCREEN);
   }

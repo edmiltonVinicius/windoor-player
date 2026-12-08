@@ -1,12 +1,21 @@
 window.WindoorPlayer = window.WindoorPlayer || {};
 
-// Resolução da URL da API, em ordem: ?api= (persistido), localStorage,
-// <meta name="windoor-api-url">. Sem nenhuma delas, API_URL fica vazia e o
-// app mostra a tela de configuração — este módulo NUNCA redireciona.
+/*
+ * URL da API: FIXA no código, única fonte. Antes era resolvida de `?api=` (persistido),
+ * `localStorage` e `<meta name="windoor-api-url">` — três lugares para a mesma coisa, e
+ * num totem já aberto uma vez o valor salvo mandava mais que o `index.html` publicado,
+ * o que fazia um player apontar para a API errada sem nada na tela indicar isso.
+ *
+ * Para apontar o player para outra API (backend local, mock de `test/mock-server.js`,
+ * produção): trocar a constante abaixo. O prefixo de versão faz parte dela.
+ */
+const WINDOOR_API_URL = 'http://localhost:3000/v1';
+// const WINDOOR_API_URL = 'https://windoor-backend-dev.onrender.com/v1';
+
 (function () {
   const KEY = {
-    api: 'windoor.apiUrl', token: 'windoor.deviceToken', player: 'windoor.player',
-    newsPosition: 'windoor.newsPosition',
+    token: 'windoor.deviceToken', player: 'windoor.player',
+    newsPosition: 'windoor.newsPosition', blurDisabled: 'windoor.blurDisabled',
   };
   const get = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
@@ -14,12 +23,15 @@ window.WindoorPlayer = window.WindoorPlayer || {};
 
   const params = new URLSearchParams(location.search);
   if (params.get('unpair') === '1') { del(KEY.token); del(KEY.player); }      // recuperação por técnico
-  const fromQuery = params.get('api');
-  if (fromQuery) set(KEY.api, fromQuery.replace(/\/+$/, ''));
+  // Totem que já rodou a versão anterior tem a URL antiga salva aqui. Ela não é mais
+  // lida; apagar evita alguém depurar um valor fantasma no `localStorage`.
+  del('windoor.apiUrl');
 
-  const meta = document.querySelector('meta[name="windoor-api-url"]');
-  const apiUrl = (get(KEY.api) || (meta && meta.content) || '').trim().replace(/\/+$/, '');
+  const apiUrl = WINDOOR_API_URL.trim().replace(/\/+$/, '');
 
+  // Mantém a rede de proteção de antes: constante vazia ou malformada (erro de digitação
+  // num deploy) cai na tela de configuração em vez de o player tentar buscar em `/v1`
+  // relativo à própria origem.
   let socketUrl = '';
   try { socketUrl = apiUrl ? new URL(apiUrl).origin : ''; } catch (_) { socketUrl = ''; }
 
@@ -38,6 +50,24 @@ window.WindoorPlayer = window.WindoorPlayer || {};
     INFO_BAR_QUOTES_REFRESH_MS: 60 * 60 * 1000,
     // Rede de segurança do clima: o servidor busca a cada 30 min e avisa via WebSocket.
     INFO_BAR_WEATHER_REFRESH_MS: 30 * 60 * 1000,
+    /*
+     * Teto de ampliação da mídia na zona. Conteúdo importado de rede social chega
+     * pequeno e muito comprimido (medição de 08/12/2026: imagens a 0,07–0,12 bytes por
+     * pixel, vídeos entre 1,2 e 2,7 Mbps — o Instagram não guarda o original, então não
+     * há de onde tirar mais bits). Esticar isso até a tela cheia não deixa a imagem só
+     * mole: amplia junto os blocos da compressão. Acima deste fator a mídia passa a ser
+     * exibida no tamanho que couber no teto, centralizada sobre o fundo escuro.
+     * 1 = nunca ampliar; aumentar volta ao comportamento de tela cheia de antes.
+     */
+    MEDIA_UPSCALE_LIMIT: 1.3,
+    /*
+     * Fração de frames perdidos no vídeo da frente que condena o fundo desfocado
+     * (`verticalBackground: 'blur'`). Era 0,2 e valia só para o item no ar — cada item
+     * novo montava o fundo de novo e remedia, então um totem que nunca dá conta ficava
+     * repetindo o mesmo tropeço. Hoje a reprovação é definitiva (ver `blurDisabled`) e o
+     * limite é mais apertado: 5% de frames perdidos já é engasgo visível na tela.
+     */
+    BLUR_DROPPED_FRAMES_LIMIT: 0.05,
     // Túnel ngrok (plano grátis) injeta uma página de aviso em requests de navegador; o header a evita.
     // Só entra quando a API aponta para ngrok (desenvolvimento).
     EXTRA_HEADERS: /ngrok/i.test(apiUrl) ? { 'ngrok-skip-browser-warning': 'true' } : {},
@@ -55,5 +85,15 @@ window.WindoorPlayer = window.WindoorPlayer || {};
       if (position === 'top' || position === 'bottom') set(KEY.newsPosition, position);
       else del(KEY.newsPosition);
     },
+    /*
+     * Reprovação definitiva do fundo desfocado NESTE aparelho. Persistida porque a
+     * capacidade de decodificar dois vídeos ao mesmo tempo é do hardware, não do
+     * conteúdo: uma vez medida, não precisa ser medida de novo a cada reinício. Não é
+     * configuração de cliente — a escolha `dark`/`blur` continua vindo do CMS, isto só
+     * impede que `blur` seja honrado onde ele estraga o vídeo da frente.
+     * Para reavaliar um totem: `localStorage.removeItem('windoor.blurDisabled')`.
+     */
+    isBlurDisabled: () => get(KEY.blurDisabled) === '1',
+    disableBlur: () => set(KEY.blurDisabled, '1'),
   };
 })();

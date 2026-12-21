@@ -758,6 +758,24 @@ WindoorPlayer.render = (function () {
     applyAnnouncementChrome(enteringLayer, displayItem);
     applyNewsPanel(enteringLayer, displayItem);
 
+    /*
+     * Fade só quando o que ENTRA é imagem. Vídeo entra seco: ele já começa a tocar antes
+     * do fade terminar, então o primeiro segundo saía semitransparente sobre o conteúdo
+     * anterior — e pelas tarjas do `object-fit: contain` dava pra ver a mídia antiga
+     * esmaecendo atrás. O que SAI não importa para esta decisão; quem manda é o que entra.
+     *
+     * `embed` entra com fade junto com imagem: é página web parada, não tem o problema
+     * do vídeo que já está em movimento durante a transição.
+     *
+     * Marcar as duas camadas (e não só a que entra) é necessário — ver `.zone-layer.instant`
+     * no CSS.
+     */
+    const instantSwap = item.type === 'video';
+    const transitionMs = instantSwap ? 0 : WindoorPlayer.config.TRANSITION_MS;
+
+    enteringLayer.el.classList.toggle('instant', instantSwap);
+    if (leavingLayer) leavingLayer.el.classList.toggle('instant', instantSwap);
+
     // Força um frame antes de animar, senão a transição não acontece.
     requestAnimationFrame(() => enteringLayer.el.classList.add('visible'));
 
@@ -772,7 +790,7 @@ WindoorPlayer.render = (function () {
         }
         leavingLayer.currentMediaEl = null;
         removeBlurBackground(leavingLayer);
-      }, WindoorPlayer.config.TRANSITION_MS + 50);
+      }, transitionMs + 50);
     }
 
     enteringLayer.currentMediaEl = entering;

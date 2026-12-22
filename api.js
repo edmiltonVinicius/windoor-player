@@ -27,11 +27,33 @@ WindoorPlayer.api = (function () {
     const token = opts.auth === false ? null : getToken();
     if (token) headers.Authorization = 'Bearer ' + token;
 
-    const res = await fetch(API_URL + path, {
-      method, headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      keepalive: !!opts.keepalive,
-    });
+    /*
+     * `base` permite sair do prefixo de versão sem duplicar o cliente HTTP: `/health`
+     * mora na raiz do backend (`main.ts` exclui a rota do `setGlobalPrefix('v1')`),
+     * então quem a chama passa `base: SOCKET_URL`.
+     */
+    const base = opts.base !== undefined ? opts.base : API_URL;
+
+    /*
+     * `timeout` era aceito como opção e silenciosamente ignorado: num totem com a rede
+     * pendurada o `fetch` ficava preso por minutos, e a checagem de conectividade do
+     * pareamento nunca concluía. `AbortController` em vez de `AbortSignal.timeout`
+     * porque a WebView dos TV box é antiga (medimos 83 em campo; `timeout` pede 103).
+     */
+    const controller = opts.timeout ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), opts.timeout) : null;
+
+    let res;
+    try {
+      res = await fetch(base + path, {
+        method, headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        keepalive: !!opts.keepalive,
+        signal: controller ? controller.signal : undefined,
+      });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
     if (res.status === 204) return undefined;
 
     let json = null;

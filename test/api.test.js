@@ -124,3 +124,63 @@ test('sem token nenhuma chamada leva Authorization', async () => {
   await api.get('/player/contents');
   assert.equal(calls[0].init.headers.Authorization, undefined);
 });
+
+test('base troca o prefixo da URL sem mexer no API_URL', async () => {
+  const { api } = loadApi();
+  const calls = fakeFetch({ status: 200, ok: true, json: async () => ({ success: true, data: { ok: true } }) });
+
+  // `/health` mora na raiz do backend: `main.ts` a exclui do `setGlobalPrefix('v1')`.
+  await api.get('/health', { auth: false, base: 'https://api.test' });
+
+  assert.equal(calls[0].url, 'https://api.test/health');
+});
+
+test('sem base a URL continua saindo do API_URL', async () => {
+  const { api } = loadApi();
+  const calls = fakeFetch({ status: 200, ok: true, json: async () => ({ success: true, data: null }) });
+
+  await api.get('/player/contents');
+
+  assert.equal(calls[0].url, 'https://api.test/v1/player/contents');
+});
+
+test('timeout aborta a requisição pendurada', async () => {
+  const { api } = loadApi();
+  // Um fetch que só resolve se for abortado — simula a rede pendurada do totem.
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      reject(err);
+    });
+  });
+
+  await assert.rejects(
+    () => api.get('/health', { auth: false, timeout: 20 }),
+    (error) => error.name === 'AbortError',
+  );
+});
+
+test('o erro do timeout não tem status, que é como o pareamento sabe que é falha de rede', async () => {
+  const { api } = loadApi();
+  globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      reject(err);
+    });
+  });
+
+  const error = await api.get('/health', { auth: false, timeout: 20 }).catch((e) => e);
+
+  assert.equal(error.status, undefined);
+});
+
+test('404 vira ApiError COM status: o servidor respondeu, então há comunicação', async () => {
+  const { api } = loadApi();
+  fakeFetch({ status: 404, ok: false, json: async () => ({ success: false, errors: [{ message: 'não encontrado' }] }) });
+
+  const error = await api.get('/health', { auth: false, base: 'https://api.test' }).catch((e) => e);
+
+  assert.equal(error.status, 404);
+});

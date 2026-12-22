@@ -197,17 +197,28 @@
   }
 
   async function checkConnectivity() {
-    if (!WindoorPlayer.config || !WindoorPlayer.config.API_URL) {
+    const config = WindoorPlayer.config;
+    if (!config || !config.API_URL) {
       setConnected(false);
       return;
     }
     try {
-      await WindoorPlayer.api.get('/health', { auth: false, timeout: 5000 }).catch(() => {
-        // /health pode não existir; qualquer resposta (mesmo 404) = conectado
-      });
+      /*
+       * `base: SOCKET_URL` (a origem, sem `/v1`): o backend exclui `/health` do
+       * `setGlobalPrefix('v1')`, então a rota real é `https://host/health`. Antes
+       * pedíamos `https://host/v1/health`, que é 404 — e o `.catch` vazio de outrora
+       * engolia esse 404 junto com qualquer falha de rede, de modo que o chip dizia
+       * "Conectado" mesmo com o backend fora do ar.
+       */
+      await WindoorPlayer.api.get('/health', { auth: false, timeout: 5000, base: config.SOCKET_URL });
       setConnected(true);
-    } catch (_) {
-      setConnected(false);
+    } catch (error) {
+      /*
+       * Uma resposta HTTP, mesmo de erro, já prova que o servidor está alcançável —
+       * `ApiError` carrega `status`. Sem `status` é falha de DNS/rede ou o abort do
+       * timeout, e aí sim não há comunicação.
+       */
+      setConnected(Boolean(error && error.status));
     }
   }
 

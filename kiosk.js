@@ -56,6 +56,9 @@
       plugged: ler('isPlugged'),
       screenOn: ler('getScreenOn'),
       screenBrightness: ler('getScreenBrightness'),
+      // Como "Desligar a tela" virou screensaver, é por aqui que o painel sabe se a
+      // tela está escurecida — `screenOn` continua `true` com o screensaver ativo.
+      screensaverOn: ler('isScreensaverOn'),
       // O Fully devolve bytes; MB é o que cabe na tela e no inteiro da coluna.
       storageFreeMb: Number.isFinite(bytesLivres) ? Math.round(bytesLivres / (1024 * 1024)) : undefined,
     };
@@ -92,8 +95,21 @@
   window.WindoorKiosk = {
     restart: fullyRestart,
     deviceInfo,
-    screen_on: () => fullyCall('turnScreenOn'),
-    screen_off: () => fullyCall('turnScreenOff'),
+    /*
+     * Screensaver, não `turnScreenOn`/`turnScreenOff`. Dois motivos:
+     *
+     * 1. `turnScreenOff()` só apaga na hora se o Fully for administrador do dispositivo;
+     *    senão ele apenas encurta o timeout de tela do Android, que num player de
+     *    sinalização nunca dispara, porque o "Keep Screen On" segura a tela acesa. O
+     *    método retorna sem erro e a tela continua ligada (visto em produção 22/12/2026).
+     * 2. Com a tela realmente apagada a WebView pausa o JavaScript: o heartbeat morre,
+     *    o socket cai e o `screen_on` não chega mais. Seria um comando sem volta pelo
+     *    painel. O screensaver escurece a tela e mantém o player vivo e comandável.
+     *
+     * É o contorno que a própria documentação do Fully recomenda no lugar do screen off.
+     */
+    screen_on: () => fullyCall('stopScreensaver'),
+    screen_off: () => fullyCall('startScreensaver'),
     /**
      * Brilho na escala do Android (0–255). O backend já valida a faixa; aqui só
      * garantimos que um payload estranho não vire `setScreenBrightness(undefined)`.

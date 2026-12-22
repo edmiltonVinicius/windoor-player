@@ -535,9 +535,28 @@ WindoorPlayer.render = (function () {
   function applyUpscaleLimit(layer, mediaEl, item, position) {
     if (item.type === 'embed' || item.isAnnouncement || item.isFallback || item.news) return;
 
+    /*
+     * O teto existe por causa da compressão do que vem de rede social (ver
+     * `MEDIA_UPSCALE_LIMIT` em `config.js`): ampliar aquilo até a tela cheia amplia junto
+     * os blocos do JPEG. Conteúdo enviado no painel não tem esse problema — e estava
+     * sendo encolhido por engano. Um vídeo 720×1280 numa zona de 1080 de largura dá
+     * `containScale` 1,5, acima do teto de 1,3, e aparecia com tarja preta dos dois lados.
+     */
+    if (item.source !== 'instagram' && item.source !== 'tiktok') return;
+
     const naturalWidth = mediaEl.naturalWidth || mediaEl.videoWidth || 0;
     const naturalHeight = mediaEl.naturalHeight || mediaEl.videoHeight || 0;
-    if (!naturalWidth || !naturalHeight) return;
+    /*
+     * Dimensões ainda não disponíveis: reaplica quando chegarem, em vez de desistir.
+     * `waitMediaReady` desiste em 5 s, então numa carga lenta a mídia entrava sem
+     * `videoWidth` e o teto simplesmente não valia — o MESMO vídeo aparecia ora inteiro,
+     * ora encolhido, dependendo de ter carregado a tempo.
+     */
+    if (!naturalWidth || !naturalHeight) {
+      const event = item.type === 'video' ? 'loadedmetadata' : 'load';
+      mediaEl.addEventListener(event, () => applyUpscaleLimit(layer, mediaEl, item, position), { once: true });
+      return;
+    }
 
     const zoneWidth = layer.el.clientWidth;
     const zoneHeight = layer.el.clientHeight;
@@ -776,8 +795,17 @@ WindoorPlayer.render = (function () {
     enteringLayer.el.classList.toggle('instant', instantSwap);
     if (leavingLayer) leavingLayer.el.classList.toggle('instant', instantSwap);
 
-    // Força um frame antes de animar, senão a transição não acontece.
-    requestAnimationFrame(() => enteringLayer.el.classList.add('visible'));
+    /*
+     * Com fade o `requestAnimationFrame` é obrigatório: sem um frame entre pôr a camada
+     * no DOM e marcá-la visível, a transição não dispara.
+     *
+     * Sem fade ele é nocivo. A camada que SAI perde `visible` de forma síncrona logo
+     * abaixo; se a que ENTRA só ficasse visível no frame seguinte, sobraria um frame com
+     * as duas em `opacity: 0` — e o fundo preto do `.zone` piscava na troca (medido: 1
+     * frame por troca para vídeo). Aqui ela fica visível já, antes de a outra sumir.
+     */
+    if (instantSwap) enteringLayer.el.classList.add('visible');
+    else requestAnimationFrame(() => enteringLayer.el.classList.add('visible'));
 
     if (leavingLayer) {
       const leavingMedia = leavingLayer.currentMediaEl;

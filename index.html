@@ -115,7 +115,9 @@
       margin: auto;
     }
 
-    // VIDEO VERTICAL: `object-fit: cover` e `object-position: center` REMOVIDO TEMPORARIAMENTE
+    /* VIDEO VERTICAL: `object-fit: cover` e `object-position: center` REMOVIDO TEMPORARIAMENTE.
+       (Antes esta linha começava com `//`, que não é comentário em CSS: o parser lia
+       daqui até o primeiro `{` como um seletor e engolia a regra seguinte junto.) */
     /* @media (orientation: portrait) {
       video.zone-media {
         object-fit: cover;

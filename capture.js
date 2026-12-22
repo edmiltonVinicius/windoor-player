@@ -224,6 +224,8 @@
     let queueSize = 0;
     let flushing = false;
     let capturing = false;
+    /** Promessa da captura em andamento, para a sob demanda poder esperar a vez. */
+    let capturingPromise = null;
     let intervalTimer = null;
     let intervalMinutes = DEFAULT_INTERVAL_MINUTES;
     let lastBlackFrameLogAtMs = 0;
@@ -366,6 +368,13 @@
     /**
      * `capture(trigger, { commandId, settle, awaitUpload })` → id da captura, ou `null`
      * quando nada foi gravado (throttle, ou falha também na recomposição).
+     *
+     * Só uma captura roda por vez (ver `runCapture`). Quando já há uma em andamento, a
+     * SOB DEMANDA espera a vez em vez de ser descartada: a automática tem uma próxima,
+     * a que o usuário pediu não tem. Antes ela era jogada fora em silêncio e o painel
+     * mostrava "Não confirmado", sem nada no histórico explicando o motivo — uma captura
+     * automática de `first_play` segurava a vez por vários segundos (1,5 s de `SETTLE_MS`
+     * + print do Fully + recomposição + upload).
      */
     async function capture(trigger, opts) {
       opts = opts || {};
@@ -374,12 +383,34 @@
         return null;
       }
 
+      if (trigger === 'on_demand') {
+        // Laço com teto: o usuário pode clicar mais de uma vez, mas nada de esperar para sempre.
+        for (let i = 0; capturing && capturingPromise && i < 5; i += 1) {
+          logger.info('Captura sob demanda aguardando a captura em andamento');
+          await capturingPromise;
+        }
+      }
+
+      const run = runCapture(trigger, opts);
+      // O `catch` é só para esta promessa de controle nunca rejeitar sozinha; quem chamou
+      // recebe `run` e trata o erro lá.
+      capturingPromise = run.catch(() => {});
+      return run;
+    }
+
+    async function runCapture(trigger, opts) {
       const nowMs = now();
       if (shouldThrottle(trigger, lastAutoAtMs, nowMs, MIN_AUTO_GAP_MS)) {
         return null;      // silencioso de propósito: acontece muito e não é problema
       }
       // Duas capturas simultâneas disputariam o mesmo canvas; a segunda espera a próxima.
-      if (capturing) return null;
+      if (capturing) {
+        // A sob demanda já esperou a vez em `capture`; chegar aqui significa que outra
+        // entrou na frente. Logar porque este era o caminho que virava "Não confirmado"
+        // no painel sem deixar rastro nenhum de por quê.
+        if (trigger === 'on_demand') logger.warn('Captura sob demanda descartada: outra captura em andamento');
+        return null;
+      }
       capturing = true;
 
       try {

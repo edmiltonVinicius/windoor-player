@@ -54,6 +54,13 @@
       // Vídeo/imagem vertical em tela horizontal (documento de Redes sociais §6.2);
       // `dark` é o padrão do backend (migração `ContentsSource`) para quem nunca mandou.
       verticalBackground: item.verticalBackground === 'blur' ? 'blur' : 'dark',
+      /*
+       * `upload` (enviado no painel) ou a rede de origem. Só o teto de ampliação usa
+       * (`applyUpscaleLimit` em `render.js`). Feed antigo em cache não tem o campo:
+       * o padrão `upload` deixa a mídia preencher a tela, que é o comportamento certo
+       * para o que foi enviado no painel.
+       */
+      source: typeof item.source === 'string' ? item.source : 'upload',
       // Preservado para o feed salvo em cache (já intercalado) poder ser re-normalizado
       // sem duplicar comunicados — ver `interleaveAnnouncements`.
       isAnnouncement: Boolean(item.isAnnouncement),

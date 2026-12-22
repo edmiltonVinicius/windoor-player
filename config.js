@@ -30,7 +30,7 @@ const WINDOOR_API_URL = 'https://windoor-backend-dev.onrender.com/v1';
 
   // Mantém a rede de proteção de antes: constante vazia ou malformada (erro de digitação
   // num deploy) cai na tela de configuração em vez de o player tentar buscar em `/v1`
-  // relativo à própria origem.
+  // relativo à própria origem.o
   let socketUrl = '';
   try { socketUrl = apiUrl ? new URL(apiUrl).origin : ''; } catch (_) { socketUrl = ''; }
 

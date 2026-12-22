@@ -501,33 +501,51 @@
         return null;
       }
 
-      const id = deps.uuid();
-      const metadata = buildMetadata({
-        id,
-        capturedAtMs: nowMs,
-        trigger,
-        method,
-        commandId: opts.commandId,
-        width: size.width,
-        height: size.height,
-        sourceWidth,
-        sourceHeight,
-        bytes: blob.size,
-        sha256: await deps.sha256(blob),
-        zones: zonesFromSnapshot(snapshot),
-        infoBarEnabled: Boolean(snapshot && snapshot.infoBar && snapshot.infoBar.enabled),
-        playerVersion: deps.playerVersion,
-      });
+      /*
+       * Daqui até o `enqueue` nada tinha try/catch, e esse era o buraco: qualquer erro
+       * (API que não existe na WebView, `crypto.subtle` indisponível, IndexedDB cheio)
+       * rejeitava a promessa de `capture()`. O `commands.js` respondia `failed`, o painel
+       * mostrava "Não confirmado" e **nenhum evento** era gravado — falha invisível.
+       *
+       * Agora toda falha daqui vira um `capture_failed` com o motivo real. Mesmo uma causa
+       * que eu não previ fica diagnosticável pelo histórico, sem precisar de acesso ao
+       * aparelho.
+       */
+      let id;
+      let metadata;
+      try {
+        id = deps.uuid();
+        metadata = buildMetadata({
+          id,
+          capturedAtMs: nowMs,
+          trigger,
+          method,
+          commandId: opts.commandId,
+          width: size.width,
+          height: size.height,
+          sourceWidth,
+          sourceHeight,
+          bytes: blob.size,
+          sha256: await deps.sha256(blob),
+          zones: zonesFromSnapshot(snapshot),
+          infoBarEnabled: Boolean(snapshot && snapshot.infoBar && snapshot.infoBar.enabled),
+          playerVersion: deps.playerVersion,
+        });
 
-      await deps.enqueue({
-        id,
-        capturedAt: nowMs,
-        bytes: blob.size,
-        blob,
-        metadata,
-        attempt: 0,
-        nextAttemptAt: 0,
-      });
+        await deps.enqueue({
+          id,
+          capturedAt: nowMs,
+          bytes: blob.size,
+          blob,
+          metadata,
+          attempt: 0,
+          nextAttemptAt: 0,
+        });
+      } catch (error) {
+        logger.error('Falha ao registrar a captura na fila', { trigger, error: error.message });
+        await sendEvent('capture_failed', { trigger, reason: error.message || 'enqueue_failed' });
+        return null;
+      }
 
       lastScreenshotAtMs = nowMs;
       queueSize += 1;
@@ -701,6 +719,25 @@
       catch (_) { return false; }
     }
 
+    /**
+     * `crypto.randomUUID` só existe em WebView/Chrome 92+. Em TV box com WebView antiga
+     * ele é `undefined`, e a chamada estourava no meio da captura — num trecho sem
+     * try/catch, então a promessa rejeitava, o comando virava "Não confirmado" no painel
+     * e **nenhum evento** era gravado. Dois dias de investigação sem pista.
+     *
+     * `crypto.getRandomValues` existe desde muito antes, então a reserva é um UUID v4
+     * montado à mão com a mesma fonte de aleatoriedade.
+     */
+    function randomUuid() {
+      if (typeof win.crypto.randomUUID === 'function') return win.crypto.randomUUID();
+
+      const bytes = win.crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;   // versão 4
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;   // variante RFC 4122
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+
     function isFullyAvailable() {
       return Boolean(win.fully && typeof win.fully.getScreenshotPngBase64 === 'function');
     }
@@ -855,7 +892,7 @@
 
     return {
       now: () => Date.now(),
-      uuid: () => win.crypto.randomUUID(),
+      uuid: () => randomUuid(),
       delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       get logger() { return WP().logger; },
       get timeZone() { return WP().config.INFO_BAR_TIMEZONE; },

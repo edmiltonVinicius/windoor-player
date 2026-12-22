@@ -69,8 +69,42 @@
     return Object.keys(limpo).length ? limpo : null;
   }
 
+  /**
+   * Chama um método do Fully que não devolve nada útil. `false` quando não dá para
+   * executar — o `commands.js` traduz isso em `failed`, para o painel não confirmar
+   * sucesso de um comando que não aconteceu (ver B26).
+   */
+  function fullyCall(metodo, ...args) {
+    if (typeof window.fully === 'undefined' || typeof window.fully[metodo] !== 'function') {
+      logger.warn('Fully JS interface indisponível para o comando', { metodo });
+      return false;
+    }
+    try {
+      window.fully[metodo](...args);
+      logger.info('Comando executado via Fully', { metodo });
+      return true;
+    } catch (error) {
+      logger.error('Fully falhou ao executar', { metodo, error: error.message });
+      return false;
+    }
+  }
+
   window.WindoorKiosk = {
     restart: fullyRestart,
     deviceInfo,
+    screen_on: () => fullyCall('turnScreenOn'),
+    screen_off: () => fullyCall('turnScreenOff'),
+    /**
+     * Brilho na escala do Android (0–255). O backend já valida a faixa; aqui só
+     * garantimos que um payload estranho não vire `setScreenBrightness(undefined)`.
+     */
+    set_brightness: (payload) => {
+      const nivel = Number(payload && payload.level);
+      if (!Number.isFinite(nivel) || nivel < 0 || nivel > 255) {
+        logger.warn('Comando de brilho com valor inválido', { payload });
+        return false;
+      }
+      return fullyCall('setScreenBrightness', Math.trunc(nivel));
+    },
   };
 })();

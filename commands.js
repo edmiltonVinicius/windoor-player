@@ -108,7 +108,18 @@ WindoorPlayer.commands = (function () {
             const registro = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null;
             if (registro) await registro.update();
 
-            logger.info('Cache do app limpo; recarregando', { apagados, mantido: manter });
+            /*
+             * O Cache Storage acima é o do service worker. A WebView tem um cache HTTP
+             * próprio, que ele não alcança — e é onde um `index.html` velho pode ficar
+             * preso. `clearCache()` do Fully limpa esse. Opcional de propósito: em
+             * navegador comum não existe e a limpeza acima já resolve.
+             */
+            const cacheNativoLimpo = typeof window.fully !== 'undefined' && typeof window.fully.clearCache === 'function';
+            if (cacheNativoLimpo) {
+              try { window.fully.clearCache(); } catch (error) { logger.warn('Fully clearCache falhou', { error: error.message }); }
+            }
+
+            logger.info('Cache do app limpo; recarregando', { apagados, mantido: manter, cacheNativoLimpo });
           } catch (error) {
             // Não impede o reload: mesmo sem limpar, o service worker é network-first.
             logger.warn('Falha ao limpar o cache do app', { error: error.message });

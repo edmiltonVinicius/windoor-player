@@ -9,7 +9,7 @@ window.WindoorPlayer = window.WindoorPlayer || {};
  * Para apontar o player para outra API (backend local, mock de `test/mock-server.js`,
  * produção): trocar a constante abaixo. O prefixo de versão faz parte dela.
  */
-const WINDOOR_API_URL =  window.location.host === 'app.windoormidias.com.br' ? 'https://windoor-backend-dev.onrender.com/v1' : 'http://localhost:3000/v1';
+const WINDOOR_API_URL = 'https://windoor-backend-dev.onrender.com/v1';
 
 (function () {
   const KEY = {

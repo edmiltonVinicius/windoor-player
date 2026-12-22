@@ -27,6 +27,12 @@ WindoorPlayer.heartbeat = (function () {
         // Alimenta o KPI "players sem captura há 2 h+" e o aviso "Fully não detectado"
         // do painel — é por aqui que o suporte descobre device mal configurado.
         capture: capture && capture.state ? capture.state() : undefined,
+        /*
+         * Diagnóstico do aparelho (rede, bateria, tela, versões). `undefined` sem Fully,
+         * e aí o backend preserva o último valor conhecido. Serve para o painel explicar
+         * POR QUE um player está offline, em vez de só dizer que está.
+         */
+        device: window.WindoorKiosk && window.WindoorKiosk.deviceInfo ? window.WindoorKiosk.deviceInfo() : undefined,
       });
     } catch (error) {
       // Sem internet é esperado às vezes — não vira erro ruidoso.

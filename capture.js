@@ -428,6 +428,25 @@
 
       if (opts.settle !== false && deps.delay) await deps.delay(SETTLE_MS);
 
+      /*
+       * Tela apagada não rende evidência. E, mais do que isso, **não pode** render: o
+       * caminho de recomposição desenharia o que *deveria* estar no ar, produzindo prova
+       * de algo que ninguém viu — o contrário do que a captura existe para fazer.
+       *
+       * Antes esse caso era indistinguível do overlay de hardware do Android: os dois
+       * acabavam em "Captura saiu preta", e não dava para saber se o problema era o
+       * aparelho ou a tela desligada.
+       *
+       * `null` = o Fully não sabe responder (navegador comum, sem PLUS, interface JS
+       * desligada). Aí segue o fluxo de sempre.
+       */
+      const screenOn = deps.isScreenOn ? deps.isScreenOn() : null;
+      if (screenOn === false) {
+        logger.info('Tela apagada: captura dispensada', { trigger });
+        await sendEvent('capture_screen_off', { trigger });
+        return null;
+      }
+
       const snapshot = deps.snapshot ? deps.snapshot() : null;
       const device = await deviceCapture(snapshot);
       let canvas = device.canvas;
@@ -686,6 +705,20 @@
       return Boolean(win.fully && typeof win.fully.getScreenshotPngBase64 === 'function');
     }
 
+    /**
+     * `true`/`false` quando o Fully sabe responder; `null` quando não dá para saber
+     * (navegador comum, sem PLUS, ou interface JS desligada). `null` NÃO é "apagada":
+     * quem chama trata como "não sei" e segue o comportamento de sempre.
+     */
+    function isScreenOn() {
+      if (!win.fully || typeof win.fully.getScreenOn !== 'function') return null;
+      try {
+        return Boolean(win.fully.getScreenOn());
+      } catch (_) {
+        return null;
+      }
+    }
+
     function fullyScreenshot() {
       if (isFullyAvailable()) return win.fully.getScreenshotPngBase64();
       if (isDevFakeFully()) return fakeScreenshotPng();
@@ -829,6 +862,7 @@
       get playerVersion() { return WP().config.PLAYER_VERSION; },
       snapshot: () => WP().render.captureSnapshot(),
       isFullyAvailable,
+      isScreenOn,
       fullyScreenshot,
       decodePng,
       imageDataOf,

@@ -8,13 +8,15 @@
 
   const { logger } = WindoorPlayer;
 
+  /** `false` = não deu para executar. `commands.js` usa isso para responder falha. */
   function fullyRestart() {
     if (typeof window.fully === 'undefined' || typeof window.fully.restartApp !== 'function') {
       logger.warn('Fully JS interface indisponível (Enable JavaScript Interface desativado?)');
-      return;
+      return false;
     }
     logger.info('Reiniciando app via Fully Kiosk JS interface');
     window.fully.restartApp();
+    return true;
   }
 
   window.WindoorKiosk = {

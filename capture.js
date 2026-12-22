@@ -391,7 +391,29 @@
         }
       }
 
-      const run = runCapture(trigger, opts);
+      if (capturing) {
+        // A sob demanda já esperou a vez acima; chegar aqui significa que outra entrou na
+        // frente. Logar porque este era o caminho que virava "Não confirmado" no painel
+        // sem deixar rastro nenhum de por quê.
+        if (trigger === 'on_demand') logger.warn('Captura sob demanda descartada: outra captura em andamento');
+        return null;
+      }
+
+      /*
+       * `capturing` e `capturingPromise` são marcados JUNTOS, e só quando a captura começa
+       * de verdade.
+       *
+       * Antes `capturingPromise` era atribuída em toda chamada — inclusive numa automática
+       * que desistia na hora por já haver outra rodando. Essa promessa nascia resolvida, e
+       * a sob demanda "esperava" por ela num piscar, caindo no descarte logo em seguida.
+       * Como `first_play` dispara a cada conteúdo novo do dia, quase sempre havia uma
+       * automática desistindo para envenenar a promessa: a captura sob demanda falhava
+       * quase sempre, e o painel só dizia "Não confirmado".
+       */
+      capturing = true;
+      const run = runCapture(trigger, opts).finally(() => {
+        capturing = false;
+      });
       // O `catch` é só para esta promessa de controle nunca rejeitar sozinha; quem chamou
       // recebe `run` e trata o erro lá.
       capturingPromise = run.catch(() => {});
@@ -403,115 +425,102 @@
       if (shouldThrottle(trigger, lastAutoAtMs, nowMs, MIN_AUTO_GAP_MS)) {
         return null;      // silencioso de propósito: acontece muito e não é problema
       }
-      // Duas capturas simultâneas disputariam o mesmo canvas; a segunda espera a próxima.
-      if (capturing) {
-        // A sob demanda já esperou a vez em `capture`; chegar aqui significa que outra
-        // entrou na frente. Logar porque este era o caminho que virava "Não confirmado"
-        // no painel sem deixar rastro nenhum de por quê.
-        if (trigger === 'on_demand') logger.warn('Captura sob demanda descartada: outra captura em andamento');
+
+      if (opts.settle !== false && deps.delay) await deps.delay(SETTLE_MS);
+
+      const snapshot = deps.snapshot ? deps.snapshot() : null;
+      const device = await deviceCapture(snapshot);
+      let canvas = device.canvas;
+      let method = 'device';
+      let sourceWidth = device.width;
+      let sourceHeight = device.height;
+
+      if (!canvas) {
+        method = 'recomposed';
+        logger.warn('Captura real indisponível, recompondo a tela', {
+          trigger,
+          motivo: device.reason,
+          detalhe: device.detail,
+        });
+
+        if (device.reason === 'black_frame' && nowMs - lastBlackFrameLogAtMs > BLACK_FRAME_LOG_MS) {
+          lastBlackFrameLogAtMs = nowMs;
+          await sendEvent('capture_black_frame', { trigger, detail: device.detail });
+        }
+
+        try {
+          canvas = deps.recompose(snapshot);
+          sourceWidth = snapshot ? snapshot.width : null;
+          sourceHeight = snapshot ? snapshot.height : null;
+        } catch (error) {
+          // Causa mais comum: canvas "tainted" por mídia sem CORS — sem isso o
+          // `toBlob` lança SecurityError e não há evidência nenhuma a enviar.
+          logger.error('Recomposição da tela falhou: nenhuma evidência gerada', {
+            trigger, error: error.message,
+          });
+          await sendEvent('capture_failed', { trigger, reason: error.message || 'recompose_failed' });
+          return null;
+        }
+      }
+
+      const size = scaleTo(canvas.width, canvas.height, MAX_WIDTH);
+      let blob;
+      try {
+        blob = await deps.encodeWebp(canvas, size.width, size.height, WEBP_QUALITY);
+      } catch (error) {
+        logger.error('Codificação da captura falhou', { trigger, error: error.message });
+        await sendEvent('capture_failed', { trigger, reason: 'encode_failed' });
         return null;
       }
-      capturing = true;
-
-      try {
-        if (opts.settle !== false && deps.delay) await deps.delay(SETTLE_MS);
-
-        const snapshot = deps.snapshot ? deps.snapshot() : null;
-        const device = await deviceCapture(snapshot);
-        let canvas = device.canvas;
-        let method = 'device';
-        let sourceWidth = device.width;
-        let sourceHeight = device.height;
-
-        if (!canvas) {
-          method = 'recomposed';
-          logger.warn('Captura real indisponível, recompondo a tela', {
-            trigger,
-            motivo: device.reason,
-            detalhe: device.detail,
-          });
-
-          if (device.reason === 'black_frame' && nowMs - lastBlackFrameLogAtMs > BLACK_FRAME_LOG_MS) {
-            lastBlackFrameLogAtMs = nowMs;
-            await sendEvent('capture_black_frame', { trigger, detail: device.detail });
-          }
-
-          try {
-            canvas = deps.recompose(snapshot);
-            sourceWidth = snapshot ? snapshot.width : null;
-            sourceHeight = snapshot ? snapshot.height : null;
-          } catch (error) {
-            // Causa mais comum: canvas "tainted" por mídia sem CORS — sem isso o
-            // `toBlob` lança SecurityError e não há evidência nenhuma a enviar.
-            logger.error('Recomposição da tela falhou: nenhuma evidência gerada', {
-              trigger, error: error.message,
-            });
-            await sendEvent('capture_failed', { trigger, reason: error.message || 'recompose_failed' });
-            return null;
-          }
-        }
-
-        const size = scaleTo(canvas.width, canvas.height, MAX_WIDTH);
-        let blob;
-        try {
-          blob = await deps.encodeWebp(canvas, size.width, size.height, WEBP_QUALITY);
-        } catch (error) {
-          logger.error('Codificação da captura falhou', { trigger, error: error.message });
-          await sendEvent('capture_failed', { trigger, reason: 'encode_failed' });
-          return null;
-        }
-        if (!blob || !blob.size) {
-          await sendEvent('capture_failed', { trigger, reason: 'empty_blob' });
-          return null;
-        }
-        if (blob.size > MAX_UPLOAD_BYTES) {
-          logger.error('Captura acima do limite de 2 MB, descartada', { trigger, bytes: blob.size });
-          await sendEvent('capture_failed', { trigger, reason: 'too_large', bytes: blob.size });
-          return null;
-        }
-
-        const id = deps.uuid();
-        const metadata = buildMetadata({
-          id,
-          capturedAtMs: nowMs,
-          trigger,
-          method,
-          commandId: opts.commandId,
-          width: size.width,
-          height: size.height,
-          sourceWidth,
-          sourceHeight,
-          bytes: blob.size,
-          sha256: await deps.sha256(blob),
-          zones: zonesFromSnapshot(snapshot),
-          infoBarEnabled: Boolean(snapshot && snapshot.infoBar && snapshot.infoBar.enabled),
-          playerVersion: deps.playerVersion,
-        });
-
-        await deps.enqueue({
-          id,
-          capturedAt: nowMs,
-          bytes: blob.size,
-          blob,
-          metadata,
-          attempt: 0,
-          nextAttemptAt: 0,
-        });
-
-        lastScreenshotAtMs = nowMs;
-        queueSize += 1;
-        if (AUTO_TRIGGERS.includes(trigger)) lastAutoAtMs = nowMs;
-        logger.info('Captura gravada na fila', {
-          id, trigger, method, bytes: blob.size, filaAgora: queueSize,
-        });
-
-        if (opts.awaitUpload) await flush();
-        else flush();
-
-        return id;
-      } finally {
-        capturing = false;
+      if (!blob || !blob.size) {
+        await sendEvent('capture_failed', { trigger, reason: 'empty_blob' });
+        return null;
       }
+      if (blob.size > MAX_UPLOAD_BYTES) {
+        logger.error('Captura acima do limite de 2 MB, descartada', { trigger, bytes: blob.size });
+        await sendEvent('capture_failed', { trigger, reason: 'too_large', bytes: blob.size });
+        return null;
+      }
+
+      const id = deps.uuid();
+      const metadata = buildMetadata({
+        id,
+        capturedAtMs: nowMs,
+        trigger,
+        method,
+        commandId: opts.commandId,
+        width: size.width,
+        height: size.height,
+        sourceWidth,
+        sourceHeight,
+        bytes: blob.size,
+        sha256: await deps.sha256(blob),
+        zones: zonesFromSnapshot(snapshot),
+        infoBarEnabled: Boolean(snapshot && snapshot.infoBar && snapshot.infoBar.enabled),
+        playerVersion: deps.playerVersion,
+      });
+
+      await deps.enqueue({
+        id,
+        capturedAt: nowMs,
+        bytes: blob.size,
+        blob,
+        metadata,
+        attempt: 0,
+        nextAttemptAt: 0,
+      });
+
+      lastScreenshotAtMs = nowMs;
+      queueSize += 1;
+      if (AUTO_TRIGGERS.includes(trigger)) lastAutoAtMs = nowMs;
+      logger.info('Captura gravada na fila', {
+        id, trigger, method, bytes: blob.size, filaAgora: queueSize,
+      });
+
+      if (opts.awaitUpload) await flush();
+      else flush();
+
+      return id;
     }
 
     // ---------------- gatilhos ----------------

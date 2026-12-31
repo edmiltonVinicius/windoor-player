@@ -92,6 +92,42 @@
     }
   }
 
+  /*
+   * Ajustes de configuração do Fully aplicados pelo próprio player, a cada carga da
+   * página. Não dependem do arquivo de configuração nem do Remote Admin, então valem
+   * para as telas já instaladas assim que receberem esta versão.
+   *
+   * - showNetworkingToasts: chave oculta do Fully, confirmada pelo suporte em 31/12/2026.
+   *   Desativa os avisos "Network connection lost/restored" que aparecem na tela.
+   * - reloadOnInternet e reloadOnWifiOn: sem elas, o Fully recarrega a página quando a
+   *   rede volta, o que corta o vídeo que estiver passando. A reconexão fica a cargo do
+   *   player.
+   *
+   * Idempotente: repetir a chamada no mesmo valor não muda nada. Se a versão do Fully não
+   * tiver o método, o aviso fica no log e o restante do player segue normalmente.
+   */
+  const AJUSTES_FULLY = {
+    showNetworkingToasts: false,
+    reloadOnInternet: false,
+    reloadOnWifiOn: false,
+  };
+
+  function aplicarAjustesFully() {
+    const fully = window.fully;
+    if (typeof fully === 'undefined' || typeof fully.setBooleanSetting !== 'function') {
+      logger.warn('Fully JS interface sem setBooleanSetting: ajustes de rede não aplicados');
+      return;
+    }
+    Object.entries(AJUSTES_FULLY).forEach(([chave, valor]) => {
+      try {
+        fully.setBooleanSetting(chave, valor);
+        logger.info('Ajuste do Fully aplicado', { chave, valor });
+      } catch (error) {
+        logger.error('Fully falhou ao aplicar ajuste', { chave, error: error.message });
+      }
+    });
+  }
+
   window.WindoorKiosk = {
     restart: fullyRestart,
     deviceInfo,
@@ -123,4 +159,6 @@
       return fullyCall('setScreenBrightness', Math.trunc(nivel));
     },
   };
+
+  aplicarAjustesFully();
 })();
